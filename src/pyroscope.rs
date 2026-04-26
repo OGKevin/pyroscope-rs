@@ -49,6 +49,12 @@ pub struct PyroscopeConfig {
     pub func: Option<fn(Report) -> Report>,
     pub tenant_id: Option<String>,
     pub http_headers: HashMap<String, String>,
+    /// Pre-built HTTP client to use for pushing profiles.
+    ///
+    /// When `Some`, the SessionManager uses this client instead of building its
+    /// own. Callers can inject a client configured with custom TLS roots,
+    /// timeouts, or proxy settings.
+    pub http_client: Option<reqwest::blocking::Client>,
 }
 
 #[derive(Clone, Debug)]
@@ -73,6 +79,7 @@ impl Default for PyroscopeConfig {
             func: None,
             tenant_id: None,
             http_headers: HashMap::new(),
+            http_client: None,
         }
     }
 }
@@ -103,6 +110,7 @@ impl PyroscopeConfig {
             func: None,
             tenant_id: None,
             http_headers: HashMap::new(),
+            http_client: None,
         }
     }
 
@@ -162,6 +170,13 @@ impl PyroscopeConfig {
     pub fn http_headers(self, http_headers: HashMap<String, String>) -> Self {
         Self {
             http_headers,
+            ..self
+        }
+    }
+
+    pub fn with_client(self, client: reqwest::blocking::Client) -> Self {
+        Self {
+            http_client: Some(client),
             ..self
         }
     }
@@ -312,11 +327,27 @@ impl PyroscopeAgentBuilder {
         }
     }
 
+    /// Use a pre-built HTTP client for pushing profiles.
+    ///
+    /// Inject a `reqwest::blocking::Client` configured with the desired TLS
+    /// roots, timeouts, and proxy settings. When set, the `SessionManager`
+    /// uses this client instead of constructing its own via
+    /// `Client::new()`.
+    ///
+    /// This is the recommended way to ensure correct TLS behaviour on
+    /// platforms that have no system certificate store (e.g. embedded Linux).
+    pub fn with_client(self, client: reqwest::blocking::Client) -> Self {
+        Self {
+            config: self.config.with_client(client),
+            ..self
+        }
+    }
+
     /// Initialize the backend, timer and return a PyroscopeAgent with Ready
     /// state. While you can call this method, you should call it through the
     /// `PyroscopeAgent.build()` method.
     pub fn build(self) -> Result<PyroscopeAgent<PyroscopeAgentReady>> {
-        let config = self.config;
+        let mut config = self.config;
 
         // Set Global Tags
         // for (key, value) in config.tags.iter() {
@@ -332,7 +363,7 @@ impl PyroscopeAgentBuilder {
         log::trace!(target: LOG_TAG, "Timer initialized");
 
         // Start the SessionManager
-        let session_manager = SessionManager::new()?;
+        let session_manager = SessionManager::new(config.http_client.take())?;
         log::trace!(target: LOG_TAG, "SessionManager initialized");
 
         // Return PyroscopeAgent

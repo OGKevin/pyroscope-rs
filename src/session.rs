@@ -41,8 +41,13 @@ pub struct SessionManager {
 }
 
 impl SessionManager {
-    /// Create a new SessionManager
-    pub fn new() -> Result<Self> {
+    /// Create a new SessionManager.
+    ///
+    /// `http_client` — when `Some`, the provided client is used for all HTTP
+    /// pushes. Pass a client configured with the desired TLS roots and
+    /// timeouts. When `None`, a default client is constructed via
+    /// `reqwest::blocking::Client::new()`.
+    pub fn new(http_client: Option<reqwest::blocking::Client>) -> Result<Self> {
         log::info!(target: LOG_TAG, "Creating SessionManager");
 
         // Create a channel for sending and receiving sessions
@@ -51,7 +56,7 @@ impl SessionManager {
         // Create a thread for the SessionManager
         let handle = Some(thread::spawn(move || {
             log::trace!(target: LOG_TAG, "Started");
-            let client = reqwest::blocking::Client::new();
+            let client = http_client.unwrap_or_else(reqwest::blocking::Client::new);
             while let Ok(signal) = rx.recv() {
                 match signal {
                     SessionSignal::Session(session) => {
